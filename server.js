@@ -92,6 +92,44 @@ wss.on('connection', ws => {
   });
 });
 
+
+// Optional LiveKit Cloud token service for Megumi Chinese Studio.
+// Disabled until the three LiveKit environment variables are configured.
+const crypto = require('crypto');
+const classroomOrigin = 'https://rafgim2.github.io';
+const classroomLimit = new Map();
+app.use('/megumi-video', (req,res,next) => {
+  if(req.headers.origin === classroomOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', classroomOrigin);
+    res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers','Content-Type');
+  }
+  res.setHeader('Cache-Control','no-store');
+  if(req.method==='OPTIONS') return res.sendStatus(204);
+  next();
+});
+app.get('/megumi-video/status',(req,res)=>{
+  res.json({enabled:!!(process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET)});
+});
+app.post('/megumi-video/token',express.json({limit:'2kb'}),(req,res)=>{
+  const {LIVEKIT_URL:url,LIVEKIT_API_KEY:key,LIVEKIT_API_SECRET:secret}=process.env;
+  if(!url||!key||!secret)return res.status(503).json({error:'LiveKit todavía no configurado'});
+  if(req.headers.origin!==classroomOrigin)return res.sendStatus(403);
+  const name=String(req.body?.name||'').trim().slice(0,60);
+  if(!name)return res.status(400).json({error:'Nombre requerido'});
+  const now=Date.now(), ip=req.socket.remoteAddress||'unknown';
+  for(const [k,v] of classroomLimit)if(now-v.start>60000)classroomLimit.delete(k);
+  const limit=classroomLimit.get(ip)||{start:now,count:0};
+  if(++limit.count>60)return res.sendStatus(429);
+  classroomLimit.set(ip,limit);
+  const identity=crypto.randomUUID();
+  const timestamp=Math.floor(now/1000);
+  const b64=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+  const unsigned=b64({alg:'HS256',typ:'JWT'})+'.'+b64({iss:key,sub:identity,name,nbf:timestamp-5,exp:timestamp+600,video:{room:'megumi-chinese-studio',roomJoin:true,canPublish:true,canSubscribe:true,canPublishData:false}});
+  const token=unsigned+'.'+crypto.createHmac('sha256',secret).update(unsigned).digest('base64url');
+  res.json({url,token});
+});
+
 app.use(express.static('public'));
 
 const PORT = process.env.PORT || 3000;
