@@ -40,6 +40,23 @@ wss.on('connection', ws => {
       broadcastStats(pin);
     }
 
+    // Isolated, addressed classroom fallback media. No recording or persistence.
+    if (ws.pin === 'megumi-classroom-v8' && msg.pin === ws.pin) {
+      if (msg.type === 'classroom-register') {
+        if (typeof msg.id === 'string' && /^[a-zA-Z0-9-]{1,64}$/.test(msg.id)) ws.classroomId = msg.id;
+        return;
+      }
+      if (msg.type === 'classroom-media') {
+        if (!ws.classroomId || typeof msg.to !== 'string' || !['image','audio'].includes(msg.kind) || typeof msg.data !== 'string' || msg.data.length > 120000) return;
+        const now=Date.now();
+        if (!ws.mediaRate || now-ws.mediaRate.start>1000) ws.mediaRate={start:now,count:0};
+        if (++ws.mediaRate.count>100) return;
+        for(const c of rooms[ws.pin]||[]) {
+          if(c!==ws && c.classroomId===msg.to && c.readyState===WebSocket.OPEN && c.bufferedAmount<500000) c.send(JSON.stringify({type:'classroom-media',from:ws.classroomId,kind:msg.kind,data:msg.data}));
+        }
+        return;
+      }
+    }
     switch (msg.type) {
       case 'ping':
         if (ws.pin) broadcastStats(ws.pin);
